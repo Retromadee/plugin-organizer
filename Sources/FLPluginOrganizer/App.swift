@@ -111,7 +111,9 @@ final class ViewModel: ObservableObject {
         guard let o = options else { return [] }
         let have = existingTopFolders
         guard !have.isEmpty else { return [] }
-        return [o.categoryFolderName, o.manufacturerFolderName].filter { !have.contains($0) }
+        // The usual names are simply made on the first organize; only a name you typed can be a mistake.
+        let usual = [OrganizerOptions.defaultCategoryFolderName, OrganizerOptions.defaultManufacturerFolderName]
+        return [o.categoryFolderName, o.manufacturerFolderName].filter { !have.contains($0) && !usual.contains($0) }
     }
 
     private func clean(_ name: String, _ fallback: String) -> String {
@@ -559,6 +561,20 @@ final class ViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// What Undo is about to take back, for the confirmation.
+    var undoDescription: String {
+        guard let db = databaseURL, let info = Organizer.undoInfo(databaseURL: db, kind: kind) else { return "" }
+        let copies = info.copies == 1 ? "1 copied file" : "\(info.copies) copied files"
+        var text: String
+        if let date = info.date {
+            text = "This removes the \(copies) added on \(date.formatted(date: .abbreviated, time: .shortened)). Earlier runs stay."
+        } else {
+            text = "This removes all \(copies) added before version 1.3, because older versions didn't record runs separately."
+        }
+        if info.moved > 0 { text += " Presets moved to “Default” go back to where they were." }
+        return text + " Your original presets and plugins aren't touched."
     }
 
     func undo() {

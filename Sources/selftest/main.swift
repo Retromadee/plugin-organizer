@@ -203,6 +203,44 @@ test("organize then undo restores everything") {
     check(!Organizer.canUndo(databaseURL: db), "nothing left to undo")
 }
 
+test("undo takes back one run at a time") {
+    let db = try makeDatabase()
+    let effects = db.appendingPathComponent("Effects")
+    let options = OrganizerOptions(databaseURL: db)
+    let all = try Organizer.scan(options)
+    let before = snapshot(effects)
+    _ = try Organizer.apply([all[0]], options: options)
+    let first = snapshot(effects)
+    _ = try Organizer.apply(Array(all.dropFirst()), options: options)
+    _ = try Organizer.apply(all, options: options)
+    check(Organizer.undoInfo(databaseURL: db)?.copies == (all.count - 1) * 2, "a run that copied nothing isn't recorded")
+    _ = try Organizer.undo(databaseURL: db)
+    // The run list itself differs (dates and key order), so compare everything else.
+    func files(_ s: [String: Data]) -> [String: Data] { s.filter { !$0.key.hasSuffix(Organizer.manifestName) } }
+    check(files(snapshot(effects)) == files(first), "only the last run is undone")
+    _ = try Organizer.undo(databaseURL: db)
+    check(snapshot(effects) == before, "undoing again takes back the first run")
+    check(!Organizer.canUndo(databaseURL: db), "nothing left")
+}
+
+test("runs from older versions stay when a newer run is undone") {
+    let db = try makeDatabase()
+    let effects = db.appendingPathComponent("Effects")
+    let options = OrganizerOptions(databaseURL: db)
+    let all = try Organizer.scan(options)
+    _ = try Organizer.apply([all[0]], options: options)
+    let old = Organizer.readManifest(effects)!.runs![0].created
+    let json = try JSONSerialization.data(withJSONObject: ["version": 1, "created": old, "moved": []])
+    try json.write(to: effects.appendingPathComponent(Organizer.manifestName))
+    _ = try Organizer.apply([all[1]], options: options)
+    _ = try Organizer.undo(databaseURL: db)
+    func exists(_ rel: String) -> Bool { FileManager.default.fileExists(atPath: effects.appendingPathComponent(rel).path) }
+    check(old.allSatisfy(exists), "older copies stay")
+    check(Organizer.undoInfo(databaseURL: db).map { $0.copies == old.count && $0.date == nil } == true, "older runs come next")
+    _ = try Organizer.undo(databaseURL: db)
+    check(!old.contains(where: exists) && !Organizer.canUndo(databaseURL: db), "then they can be undone")
+}
+
 test("custom folder names") {
     let db = try makeDatabase()
     let fm = FileManager.default
@@ -436,6 +474,17 @@ test("plugin size") {
     try Data(repeating: 7, count: 50_000).write(to: dir.appendingPathComponent("Contents/bin"))
     let size = Remover.diskSize(dir)
     check(size >= 50_000, "bundle size counts its files, got \(size)")
+}
+
+test("FL Studio's own tools are built in, not missing") {
+    let db = try makeDatabase()
+    var options = OrganizerOptions(databaseURL: db)
+    options.kind = .instruments
+    try FileManager.default.createDirectory(at: options.effectsURL, withIntermediateDirectories: true)
+    try Data("FLhd".utf8).write(to: options.effectsURL.appendingPathComponent("Audio Clip.fst"))
+    let p = try Organizer.scan(options).first!
+    let m = Remover.measure([p], installedEffects: options.installedEffectsURL)[p.id]
+    check(m?.note == "Built into FL Studio" && m?.formats == [.builtIn], "Audio Clip: \(m?.note ?? "nil"), \(p.manufacturer)")
 }
 
 test("Size matching") {

@@ -219,6 +219,12 @@ public enum Remover {
                 if !u.bundles.isEmpty {
                     for b in u.bundles { m.files[b.path] = diskSize(b) }
                     m.size = m.files.values.reduce(0, +)
+                } else if p.entry.pluginPath == nil, ["imageline", "flstudio"].contains(squash(p.manufacturer)) {
+                    // FL Studio's own tools, such as Audio Clip and the VFX modules, have no file to point to.
+                    m.formats = [.builtIn]
+                    m.note = "Built into FL Studio"
+                    slots[i] = m
+                    return
                 } else if m.note == nil {
                     m.note = "Not installed on this Mac"
                 }

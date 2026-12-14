@@ -68,6 +68,7 @@ struct ContentView: View {
     @State private var layout: Layout = .list
     @State private var showSidebar = true
     @State private var showProjects = false
+    @State private var confirmUndo = false
     @State private var showFolderNames = false
     @State private var songsFor: Placement?
     /// Finder-style selection: the row shift-selection extends from, and the row the arrow keys move.
@@ -167,6 +168,10 @@ struct ContentView: View {
             model.scan()
             updater.checkInBackground()
         }
+        .alert("Undo the last run?", isPresented: $confirmUndo) {
+            Button("Undo", role: .destructive) { model.undo() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(model.undoDescription) }
         .onReceive(NotificationCenter.default.publisher(for: .rescanPlugins)) { _ in
             if !model.busy { model.rescan() }
         }
@@ -248,7 +253,7 @@ struct ContentView: View {
             ScrollView {
                 // The column header stays pinned at the top while the list scrolls.
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    Color.clear.frame(height: 0).id(ViewMemory.top)
+                    Color.clear.frame(height: 20).id(ViewMemory.top)  // the top padding, so scrolling here shows it
                     if !cardFolders.isEmpty { folderCards.padding(.bottom, 22) }
                     Section {
                         if layout == .list { listRows } else { gridRows }
@@ -257,7 +262,7 @@ struct ContentView: View {
                     }
                 }
                 .padding(.horizontal, 24)
-                .padding(.vertical, 20)
+                .padding(.bottom, 20)
             }
             .coordinateSpace(name: ViewMemory.space)
             .onChange(of: cursor) { id in
@@ -284,9 +289,10 @@ struct ContentView: View {
             }
             footer
         }
+        .environment(\.noProjectFolders, model.projectFolders.isEmpty)
         .background(GeometryReader { g in
-            Color.clear.onAppear { wide = g.size.width > 960 }
-                .onChange(of: g.size.width) { wide = $0 > 960 }
+            Color.clear.onAppear { wide = g.size.width > Columns.wideFrom }
+                .onChange(of: g.size.width) { wide = $0 > Columns.wideFrom }
         })
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.panel))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -381,7 +387,7 @@ struct ContentView: View {
             Text(scope.title).font(.system(size: 21, weight: .semibold))
             Rectangle().fill(Theme.hairline).frame(width: 1, height: 18)
             HStack(spacing: 2) {
-                layoutButton(.list, "List View", "list.bullet")
+                layoutButton(.list, "List", "list.bullet")
                 layoutButton(.grid, "Grid", "square.grid.2x2.fill")
             }
             Spacer()
@@ -403,7 +409,7 @@ struct ContentView: View {
                     Text("Match system").tag("system")
                 }
                 Divider()
-                Button("Undo last run") { model.undo() }.disabled(!model.canUndo || model.busy)
+                Button("Undo last run…") { confirmUndo = true }.disabled(!model.canUndo || model.busy)
                 Button("Show in Finder") { model.reveal() }.disabled(model.databaseURL == nil)
             } label: {
                 Image(systemName: "slider.horizontal.3")
@@ -477,13 +483,13 @@ struct ContentView: View {
                         if someSelected { list.forEach { selection.remove($0.id) } }
                         else { list.forEach { selection.insert($0.id) } }
                     }
-                    header(.name).frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
-                    header(.maker).frame(width: Columns.maker, alignment: .leading)
-                    header(.category).frame(width: Columns.category, alignment: .leading)
-                    header(.usage).frame(width: Columns.usage, alignment: .leading)
+                    header(.name).frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
+                    header(.maker).frame(width: Columns.maker(wide), alignment: .leading)
+                    header(.category).frame(width: Columns.category(wide), alignment: .leading)
+                    header(.usage).frame(width: Columns.usage(wide), alignment: .leading)
                     if wide { header(.lastUsed).frame(width: Columns.lastUsed, alignment: .leading) }
-                    header(.size).frame(width: Columns.size, alignment: .leading)
-                    header(.status).frame(width: Columns.status, alignment: .leading)
+                    header(.size).frame(width: Columns.size(wide), alignment: .leading)
+                    header(.status).frame(width: Columns.status(wide), alignment: .leading)
                 }
                 .padding(.horizontal, 16)
                 .frame(height: 44)
@@ -565,11 +571,16 @@ struct ContentView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Theme.pill))
     }
 
+    private var emptyHint: String {
+        if case .category = scope { return "Drag plugins onto this category in the sidebar to add them." }
+        return "Pick another folder in the sidebar."
+    }
+
     private var emptyState: some View {
         VStack(spacing: 6) {
             Text(search.isEmpty ? "No plugins here" : "No plugins match “\(search)”")
                 .font(.system(size: 14, weight: .medium))
-            Text(search.isEmpty ? "Pick another folder in the sidebar." : "Try a manufacturer or category name.")
+            Text(search.isEmpty ? emptyHint : "Try a manufacturer or category name.")
                 .font(.system(size: 13)).foregroundStyle(Theme.muted)
         }
         .frame(maxWidth: .infinity)
@@ -715,6 +726,7 @@ struct Sidebar: View {
     @State private var expanded: Set<String> = []
     @State private var addingCategory = false
     @State private var newCategory = ""
+    @FocusState private var categoryFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -746,7 +758,7 @@ struct Sidebar: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 6)
 
-            ScrollView {
+            ScrollViewReader { proxy in ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(order, id: \.self) { part in
                         SidebarSectionView(
@@ -765,6 +777,10 @@ struct Sidebar: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             }
+            .onChange(of: addingCategory) { adding in
+                // The name field can open below the visible part of the sidebar.
+                if adding { DispatchQueue.main.async { withAnimation { proxy.scrollTo("newCategory", anchor: .center) } } }
+            } }
 
             VStack(alignment: .leading, spacing: 2) {
                 action("Project folders", "music.note.list", "\(model.projectFolders.count)") { showProjects = true }
@@ -856,7 +872,8 @@ struct Sidebar: View {
             .opacity(model.sizesMeasured ? 1 : 0.5)
         case .daws:
             if !model.usageScanned {
-                Text("Reading projects…").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text(model.projectFolders.isEmpty ? "Add a project folder" : "Reading projects…")
+                    .font(.system(size: 13)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 12).padding(.vertical, 6)
             }
             ForEach(DAW.allCases, id: \.self) { d in
@@ -880,7 +897,8 @@ struct Sidebar: View {
         case .categories:
             ForEach(model.allCategories, id: \.self) { c in
                 let custom = model.customCategories.contains(c)
-                if count(.category(c)) > 0 || custom {
+                // Empty ones are shown too, so there's always somewhere to drop a plugin.
+                if count(.category(c)) > 0 || custom || model.kind.categories.contains(c) {
                     CategoryDropRow(title: c, icon: custom ? "tag" : Categories.icon(for: c),
                                     count: count(.category(c)), selected: scope == .category(c),
                                     select: { scope = .category(c) },
@@ -897,6 +915,9 @@ struct Sidebar: View {
             }
             if addingCategory {
                 TextField("Category name", text: $newCategory)
+                    .focused($categoryFocused)
+                    .id("newCategory")
+                    .onAppear { categoryFocused = true }
                     .textFieldStyle(.roundedBorder)
                     .padding(.horizontal, 12).padding(.vertical, 4)
                     .onSubmit {
@@ -1181,7 +1202,17 @@ struct FolderCard: View {
     }
 }
 
+private struct NoProjectFoldersKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// True until a project folder is added, so "used in" has nothing to count.
+    var noProjectFolders: Bool {
+        get { self[NoProjectFoldersKey.self] }
+        set { self[NoProjectFoldersKey.self] = newValue }
+    }
+}
+
 struct UsageText: View {
+    @Environment(\.noProjectFolders) private var noProjects
     let placement: Placement
     var onShow: (() -> Void)? = nil
     @State private var hovering = false
@@ -1195,7 +1226,10 @@ struct UsageText: View {
 
     var body: some View {
         switch placement.projectCount {
-        case nil: Text("…").foregroundStyle(Theme.faint)
+        case nil:
+            // Nothing is being read until there's a project folder.
+            Text(noProjects ? "–" : "…").foregroundStyle(Theme.faint)
+                .help(noProjects ? "Add a project folder to see where plugins are used" : "Reading projects…")
         case 0?: Text("None").foregroundStyle(Theme.muted).help("Not found in the projects in your Project folders")
         case let n?:
             Button(action: { onShow?() }) {
@@ -1228,13 +1262,16 @@ struct StatusTag: View {
     }
 }
 
+/// Column widths; narrower ones keep every column on screen in a small window.
 enum Columns {
-    static let maker: CGFloat = 170
-    static let category: CGFloat = 150
-    static let usage: CGFloat = 80
+    /// Panel width from which Last used fits too.
+    static let wideFrom: CGFloat = 1060
     static let lastUsed: CGFloat = 120
-    static let status: CGFloat = 112
-    static let size: CGFloat = 76
+    static func maker(_ wide: Bool) -> CGFloat { wide ? 170 : 130 }
+    static func category(_ wide: Bool) -> CGFloat { wide ? 150 : 112 }
+    static func usage(_ wide: Bool) -> CGFloat { wide ? 80 : 70 }
+    static func size(_ wide: Bool) -> CGFloat { wide ? 80 : 72 }
+    static func status(_ wide: Bool) -> CGFloat { wide ? 112 : 96 }
 }
 
 struct SizeText: View {
@@ -1250,6 +1287,7 @@ struct SizeText: View {
         } else {
             let note = placement.sizeNote ?? ""
             Text(note.hasPrefix("Built") ? "Built-in" : note.hasPrefix("Not installed") ? "Not installed" : "Shared")
+                .lineLimit(1).minimumScaleFactor(0.8)
                 .foregroundStyle(Theme.faint)
                 .help(note)
         }
@@ -1290,27 +1328,27 @@ struct PluginRow: View {
                 Text(placement.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
                 if isNew { NewTag() }
             }
-                .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 130, maxWidth: .infinity, alignment: .leading)
                 .help(placement.name)
             HStack(spacing: 8) {
                 MakerBadge(name: placement.manufacturer)
                 Text(placement.manufacturer).lineLimit(1)
                     .foregroundStyle(unknownMaker ? Theme.warn : Theme.ink)
             }
-            .frame(width: Columns.maker, alignment: .leading)
+            .frame(width: Columns.maker(wide), alignment: .leading)
             Text(placement.categoryText).lineLimit(1)
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Capsule().fill(guess ? Theme.warn.opacity(0.12) : Theme.chip))
                 .foregroundStyle(guess ? Theme.warn : Theme.ink)
-                .frame(width: Columns.category, alignment: .leading)
+                .frame(width: Columns.category(wide), alignment: .leading)
                 .help(guess ? "A guess: right-click and choose Edit to fix it" : "From \(placement.basisText.lowercased())")
-            UsageText(placement: placement, onShow: showSongs).frame(width: Columns.usage, alignment: .leading)
+            UsageText(placement: placement, onShow: showSongs).frame(width: Columns.usage(wide), alignment: .leading)
             if wide {
                 Text(placement.lastUsed.map(dateFormat.string(from:)) ?? "—")
                     .foregroundStyle(Theme.muted).frame(width: Columns.lastUsed, alignment: .leading)
             }
-            SizeText(placement: placement).frame(width: Columns.size, alignment: .leading)
-            StatusTag(status: status, inCategory: inCategory, missingFolders: missingFolders).frame(width: Columns.status, alignment: .leading)
+            SizeText(placement: placement).frame(width: Columns.size(wide), alignment: .leading)
+            StatusTag(status: status, inCategory: inCategory, missingFolders: missingFolders).frame(width: Columns.status(wide), alignment: .leading)
         }
         .font(.system(size: 13.5))
         .padding(.horizontal, 16)

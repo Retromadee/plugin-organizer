@@ -203,7 +203,7 @@ struct RemoveSheet: View {
                        isOn: $includeAAX)
             }
             if !shownFiles.isEmpty {
-                Text("\(shownFiles.count) files from \(plan.plugins.count) plugins, freeing \(byteFormat.string(fromByteCount: bytes)):")
+                Text("\(shownFiles.count) \(shownFiles.count == 1 ? "file" : "files") from \(plan.plugins.count) \(plan.plugins.count == 1 ? "plugin" : "plugins"), freeing \(byteFormat.string(fromByteCount: bytes)):")
                     .font(.headline)
                 List(shownFiles, id: \.self) { url in
                     Text((url.path as NSString).abbreviatingWithTildeInPath)

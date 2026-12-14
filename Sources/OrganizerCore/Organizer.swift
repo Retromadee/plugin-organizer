@@ -216,10 +216,37 @@ public enum Organizer {
 
     // MARK: Apply / undo
 
-    struct Manifest: Codable {
-        var version = 1
+    /// What one run changed, so it can be undone on its own.
+    struct Run: Codable {
         var created: [String] = []          // paths relative to Effects
         var moved: [[String]] = []          // [from, to], relative to Effects
+        var date: Date?
+    }
+
+    /// Versions before 1.3 kept every run in one list (`created` and `moved`). That list can only be undone as a
+    /// whole, after all newer runs.
+    struct Manifest: Codable {
+        var version = 2
+        var created: [String] = []
+        var moved: [[String]] = []
+        var runs: [Run]?
+
+        var last: Run? {
+            if let run = runs?.last { return run }
+            return created.isEmpty && moved.isEmpty ? nil : Run(created: created, moved: moved)
+        }
+
+        mutating func removeLast() {
+            if runs?.isEmpty == false { runs?.removeLast() } else { created = []; moved = [] }
+        }
+    }
+
+    /// What Undo would take back.
+    public struct UndoInfo: Sendable {
+        public let copies: Int
+        public let moved: Int
+        /// nil for runs made before version 1.3, which can only be undone all together.
+        public let date: Date?
     }
 
     /// Copies each preset into `By Category/<category>` and `By Manufacturer/<maker>`.
@@ -227,8 +254,8 @@ public enum Organizer {
     public static func apply(_ placements: [Placement], options: OrganizerOptions) throws -> RunReport {
         let fm = FileManager.default
         let effects = options.effectsURL
-        var manifest = readManifest(effects) ?? Manifest()
-        var created = Set(manifest.created)
+        var created = Set<String>()
+        var moved: [[String]] = []
         var report = RunReport()
 
         for p in placements {
@@ -265,35 +292,45 @@ public enum Organizer {
                         continue
                     }
                     try fm.moveItem(at: file, to: dest)
-                    manifest.moved.append([file.lastPathComponent, "\(defaultFolder)/\(file.lastPathComponent)"])
+                    moved.append([file.lastPathComponent, "\(defaultFolder)/\(file.lastPathComponent)"])
                     report.moved += 1
                 }
             }
         }
 
-        manifest.created = created.sorted()
-        try writeManifest(manifest, effects)
+        if !created.isEmpty || !moved.isEmpty {
+            var manifest = readManifest(effects) ?? Manifest()
+            manifest.version = 2
+            manifest.runs = (manifest.runs ?? []) + [Run(created: created.sorted(), moved: moved, date: Date())]
+            try writeManifest(manifest, effects)
+        }
         return report
     }
 
     public static func canUndo(databaseURL: URL, kind: PluginKind = .effects) -> Bool {
-        readManifest(databaseURL.appendingPathComponent(kind.folderName)) != nil
+        undoInfo(databaseURL: databaseURL, kind: kind) != nil
     }
 
-    /// Removes only the files this tool created and moves originals back.
+    public static func undoInfo(databaseURL: URL, kind: PluginKind = .effects) -> UndoInfo? {
+        readManifest(databaseURL.appendingPathComponent(kind.folderName))?.last.map {
+            UndoInfo(copies: $0.created.count, moved: $0.moved.count, date: $0.date)
+        }
+    }
+
+    /// Takes back the last run: removes only the files it created and moves originals back. Earlier runs stay.
     public static func undo(databaseURL: URL, kind: PluginKind = .effects) throws -> RunReport {
         let fm = FileManager.default
         let effects = databaseURL.appendingPathComponent(kind.folderName, isDirectory: true)
-        guard let manifest = readManifest(effects) else { throw OrganizerError.nothingToUndo }
+        guard var manifest = readManifest(effects), let run = manifest.last else { throw OrganizerError.nothingToUndo }
         var report = RunReport()
-        for rel in manifest.created {
+        for rel in run.created {
             let url = effects.appendingPathComponent(rel)
             if fm.fileExists(atPath: url.path) {
                 try fm.removeItem(at: url)
                 report.removed += 1
             }
         }
-        for pair in manifest.moved where pair.count == 2 {
+        for pair in run.moved where pair.count == 2 {
             let from = effects.appendingPathComponent(pair[1])
             let to = effects.appendingPathComponent(pair[0])
             if fm.fileExists(atPath: from.path) && !fm.fileExists(atPath: to.path) {
@@ -302,8 +339,8 @@ public enum Organizer {
             }
         }
         // Remove folders emptied by the undo, walking up toward Effects. Your own empty folders are left alone.
-        var dirs = Set(manifest.created.map { ($0 as NSString).deletingLastPathComponent })
-        if !manifest.moved.isEmpty { dirs.insert(defaultFolder) }
+        var dirs = Set(run.created.map { ($0 as NSString).deletingLastPathComponent })
+        if !run.moved.isEmpty { dirs.insert(defaultFolder) }
         for dir in dirs.sorted(by: { $0.count > $1.count }) {
             var rel = dir
             while !rel.isEmpty {
@@ -314,7 +351,12 @@ public enum Organizer {
                 rel = (rel as NSString).deletingLastPathComponent
             }
         }
-        try? fm.removeItem(at: effects.appendingPathComponent(manifestName))
+        manifest.removeLast()
+        if manifest.last == nil {
+            try? fm.removeItem(at: effects.appendingPathComponent(manifestName))
+        } else {
+            try writeManifest(manifest, effects)
+        }
         return report
     }
 
