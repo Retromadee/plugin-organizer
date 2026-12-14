@@ -59,7 +59,7 @@ codesign --force --deep --sign - "$APP"
 codesign --force --sign - "$DIST/fl-organize"
 
 (cd "$DIST" && ditto -c -k --norsrc --noextattr --keepParent "$APP_NAME.app" "Plugin-Organizer-macOS.zip" \
-    && zip -q "fl-organize-macOS.zip" fl-organize)
+    && zip -q "Plugin-Organizer-CLI.zip" fl-organize)
 # Disk image: drag the app onto the Applications shortcut to install.
 STAGE="$(mktemp -d)"
 ditto --norsrc --noextattr "$APP" "$STAGE/$APP_NAME.app"
