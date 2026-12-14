@@ -61,6 +61,8 @@ struct ContentView: View {
     @StateObject private var model = ViewModel()
     @ObservedObject private var updater = Updater.shared
     @State private var search = ""
+    /// What was typed, without spaces around it.
+    private var query: String { search.trimmingCharacters(in: .whitespaces) }
     @State private var selection = Set<Placement.ID>()
     @State private var scope: Scope = .all
     @State private var sortKey: SortKey = .name
@@ -102,11 +104,11 @@ struct ContentView: View {
 
     private var rows: [Placement] {
         var list = model.placements.filter { inScope($0, scope) }
-        if !search.isEmpty {
+        if !query.isEmpty {
             list = list.filter {
-                $0.name.localizedCaseInsensitiveContains(search)
-                    || $0.manufacturer.localizedCaseInsensitiveContains(search)
-                    || $0.categoryText.localizedCaseInsensitiveContains(search)
+                $0.name.localizedCaseInsensitiveContains(query)
+                    || $0.manufacturer.localizedCaseInsensitiveContains(query)
+                    || $0.categoryText.localizedCaseInsensitiveContains(query)
             }
         }
         let rank = { (p: Placement) -> Int in
@@ -578,9 +580,9 @@ struct ContentView: View {
 
     private var emptyState: some View {
         VStack(spacing: 6) {
-            Text(search.isEmpty ? "No plugins here" : "No plugins match “\(search)”")
+            Text(query.isEmpty ? "No plugins here" : "No plugins match “\(query)”")
                 .font(.system(size: 14, weight: .medium))
-            Text(search.isEmpty ? emptyHint : "Try a manufacturer or category name.")
+            Text(query.isEmpty ? emptyHint : "Try a manufacturer or category name.")
                 .font(.system(size: 13)).foregroundStyle(Theme.muted)
         }
         .frame(maxWidth: .infinity)

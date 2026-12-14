@@ -111,8 +111,8 @@ struct EditSheet: View {
     }
 
     private func addCategory() {
-        let name = newCategory.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
+        guard !newCategory.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let name = Classifier.folderName(newCategory)
         if !options.contains(name) { extra.append(name) }
         selected.insert(name)
         newCategory = ""

@@ -118,13 +118,13 @@ final class ViewModel: ObservableObject {
 
     private func clean(_ name: String, _ fallback: String) -> String {
         let t = name.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty ? fallback : t
+        return t.isEmpty ? fallback : Classifier.folderName(t)
     }
 
     /// The folders a plugin should end up in, relative to Effects.
     func targets(_ p: Placement) -> [String] {
         guard let o = options else { return [] }
-        return p.categories.map { "\(o.categoryFolderName)/\($0)" } + ["\(o.manufacturerFolderName)/\(p.manufacturer)"]
+        return Organizer.targets(p, options: o)
     }
 
     /// Plugins that aren't in any category folder yet (shown red).
@@ -163,8 +163,8 @@ final class ViewModel: ObservableObject {
     /// Adds a category of your own. Its folder is made when the first plugin goes in.
     @discardableResult
     func addCustomCategory(_ raw: String) -> String? {
-        let name = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "/", with: "-")
-        guard !name.isEmpty else { return nil }
+        guard !raw.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let name = Classifier.folderName(raw)
         if let existing = allCategories.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) { return existing }
         customCategories.append(name)
         UserDefaults.standard.set(customCategories, forKey: customKey)
@@ -183,9 +183,8 @@ final class ViewModel: ObservableObject {
             guard let i = placements.firstIndex(where: { $0.id == id }),
                   !categoryFolders(placements[i]).contains(category) else { continue }
             // A plugin in no category folder only has a suggestion, so your choice replaces it.
-            var cats = inCategory(placements[i]) ? placements[i].categories : []
-            if placements[i].categoryBasis == .fallback { cats.removeAll() }
-            if !cats.contains(category) { cats.append(category) }
+            // Otherwise it stays in the folders it's really in, and isn't filed under an old edit again.
+            let cats = categoryFolders(placements[i]).filter { !$0.contains("/") } + [category]
             placements[i].categories = cats
             placements[i].categoryBasis = .override
             overrides[placements[i].entry.name] = Override(categories: cats, manufacturer: placements[i].manufacturer)
@@ -260,12 +259,15 @@ final class ViewModel: ObservableObject {
         scan()
     }
     private var announceNew = false
+    private var scanID = 0
 
     func scan() {
         guard let options else { errorMessage = "Choose FL Studio's Plugin database folder first."; return }
         loadCustomCategories()
         busy = true
         status = "Scanning…"
+        scanID += 1
+        let id = scanID
         let knownKey = knownKey(options.kind)
         let known = UserDefaults.standard.stringArray(forKey: knownKey).map(Set.init)
         Task.detached { [options] in
@@ -275,8 +277,8 @@ final class ViewModel: ObservableObject {
             let notScanned = NewPlugins.notScannedYet(databaseURL: options.databaseURL)
             let result = Result { [options] in try Organizer.scan(options) }
             await MainActor.run { [options] in
-                // Switched between effects and instruments meanwhile: that scan will report instead.
-                guard options.kind == self.kind else { return }
+                // A newer scan has started (another list, or a change): that one will report instead.
+                guard id == self.scanID else { return }
                 if FileManager.default.fileExists(atPath: options.installedEffectsURL.path) {
                     UserDefaults.standard.set(found.known.sorted(), forKey: knownKey)
                 }
@@ -438,9 +440,11 @@ final class ViewModel: ObservableObject {
         let placements = self.placements
         let installed = options?.installedEffectsURL
         sizesMeasured = false
+        let id = scanID
         Task.detached(priority: .utility) {
             let measured = Remover.measure(placements, installedEffects: installed)
             await MainActor.run {
+                guard id == self.scanID else { return }
                 for i in self.placements.indices {
                     let m = measured[self.placements[i].id]
                     self.placements[i].size = m?.size
@@ -536,7 +540,7 @@ final class ViewModel: ObservableObject {
                 result.trashed += result.needsAdmin
             }
         }
-        let note = "Moved \(result.trashed.count) files to the Trash. To undo, open the Trash, select them and choose Put Back."
+        let note = "Moved \(result.trashed.count) \(result.trashed.count == 1 ? "file" : "files") to the Trash. To undo, open the Trash, select \(result.trashed.count == 1 ? "it" : "them") and choose Put Back."
         errorMessage = result.failed.isEmpty ? note
             : note + "\n\nCouldn't move:\n" + result.failed.map { "\($0.0.lastPathComponent): \($0.1)" }.joined(separator: "\n")
         scan()
@@ -606,18 +610,15 @@ final class ViewModel: ObservableObject {
             (folder.hasPrefix(o.categoryFolderName + "/") || folder.hasPrefix(o.manufacturerFolderName + "/"))
                 && !targets.contains(folder)
         }
-        if !stale.isEmpty {
-            let files = Remover.presetFiles(for: p, effects: o.effectsURL, only: stale)
-            let result = Remover.trash(files)
-            if !result.failed.isEmpty || !result.needsAdmin.isEmpty {
+        do {
+            let r = try Organizer.refile(p, stale: stale, options: o)
+            if !r.notRemoved.isEmpty {
                 errorMessage = "Couldn't remove \(p.entry.name) from \(stale.joined(separator: ", "))."
             }
+        } catch {
+            errorMessage = error.localizedDescription
         }
-        if targets.allSatisfy(p.currentFolders.contains) {
-            scan()
-        } else {
-            organize([p])
-        }
+        scan()
     }
 }
 

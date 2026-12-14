@@ -262,33 +262,76 @@ public enum Organizer {
         }
     }
 
+    /// The folders a plugin belongs in, relative to Effects, spelled the way `apply` makes them.
+    public static func targets(_ p: Placement, options: OrganizerOptions) -> [String] {
+        let catRoot = Classifier.folderName(options.categoryFolderName)
+        let makerRoot = Classifier.folderName(options.manufacturerFolderName)
+        return p.categories.map { "\(catRoot)/\(Classifier.folderName($0))" }
+            + ["\(makerRoot)/\(Classifier.folderName(p.manufacturer))"]
+    }
+
+    /// Puts an edited plugin in its new folders, then removes its copies from the `stale` ones. In that order,
+    /// because a stale copy can be the only one there is to copy from; if copying fails, nothing is removed.
+    /// Returns the files that `trash` couldn't remove.
+    public static func refile(_ p: Placement, stale: [String], options: OrganizerOptions,
+                              trash: ([URL]) -> [URL] = { let r = Remover.trash($0); return r.needsAdmin + r.failed.map(\.0) })
+        throws -> (report: RunReport, notRemoved: [URL]) {
+        // Not recorded for Undo when it replaces copies: undoing would take the new ones without restoring the old.
+        let report = try apply([p], options: options, record: stale.isEmpty)
+        guard !stale.isEmpty else { return (report, []) }
+        return (report, trash(Remover.presetFiles(for: p, effects: options.effectsURL, only: stale)))
+    }
+
+    private static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        if a.standardizedFileURL.path == b.standardizedFileURL.path { return true }
+        let key: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+        guard let x = try? a.resourceValues(forKeys: key).fileResourceIdentifier,
+              let y = try? b.resourceValues(forKeys: key).fileResourceIdentifier else { return false }
+        return x.isEqual(y)
+    }
+
     /// Copies each preset into `By Category/<category>` and `By Manufacturer/<maker>`.
     /// Never deletes anything; existing files are kept unless `overwrite` is set.
-    public static func apply(_ placements: [Placement], options: OrganizerOptions) throws -> RunReport {
+    public static func apply(_ placements: [Placement], options: OrganizerOptions, record: Bool = true) throws -> RunReport {
         let fm = FileManager.default
         let effects = options.effectsURL
         var created = Set<String>()
         var moved: [[String]] = []
         var report = RunReport()
+        func saveRun() throws {
+            guard record, !created.isEmpty || !moved.isEmpty else { return }
+            var manifest = readManifest(effects) ?? Manifest()
+            manifest.version = 2
+            manifest.runs = (manifest.runs ?? []) + [Run(created: created.sorted(), moved: moved, date: Date())]
+            try writeManifest(manifest, effects)
+        }
+        // If it stops halfway, what was done so far can still be undone.
+        var finished = false
+        defer { if !finished { try? saveRun() } }
 
         for p in placements {
-            let catRoot = Classifier.folderName(options.categoryFolderName)
-            let makerRoot = Classifier.folderName(options.manufacturerFolderName)
-            var targets = p.categories.map { "\(catRoot)/\(Classifier.folderName($0))" }
-            targets.append("\(makerRoot)/\(Classifier.folderName(p.manufacturer))")
-            for folder in targets {
+            for folder in targets(p, options: options) {
                 let dir = effects.appendingPathComponent(folder, isDirectory: true)
                 try fm.createDirectory(at: dir, withIntermediateDirectories: true)
                 for file in [p.entry.fst] + p.entry.companions {
                     let dest = dir.appendingPathComponent(file.lastPathComponent)
                     let rel = "\(folder)/\(file.lastPathComponent)"
                     if fm.fileExists(atPath: dest.path) {
-                        guard options.overwrite else { report.skipped += 1; continue }
-                        try fm.removeItem(at: dest)
+                        // A plugin's only copy can be the very file to replace.
+                        guard options.overwrite, !sameFile(file, dest) else { report.skipped += 1; continue }
+                        // Copy first, then swap, so the old file is never gone without a new one.
+                        let temp = dir.appendingPathComponent(".\(UUID().uuidString).tmp")
+                        do {
+                            try fm.copyItem(at: file, to: temp)
+                            _ = try fm.replaceItemAt(dest, withItemAt: temp)
+                        } catch {
+                            try? fm.removeItem(at: temp)
+                            throw error
+                        }
                     } else {
+                        try fm.copyItem(at: file, to: dest)
                         created.insert(rel)
                     }
-                    try fm.copyItem(at: file, to: dest)
                     report.copied += 1
                 }
             }
@@ -311,12 +354,8 @@ public enum Organizer {
             }
         }
 
-        if !created.isEmpty || !moved.isEmpty {
-            var manifest = readManifest(effects) ?? Manifest()
-            manifest.version = 2
-            manifest.runs = (manifest.runs ?? []) + [Run(created: created.sorted(), moved: moved, date: Date())]
-            try writeManifest(manifest, effects)
-        }
+        finished = true
+        try saveRun()
         return report
     }
 

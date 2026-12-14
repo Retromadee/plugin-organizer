@@ -12,7 +12,7 @@ public struct AppSettings: Sendable {
     public init(_ values: [String: Any]) {
         func name(_ key: String, _ fallback: String) -> String {
             let v = (values[key] as? String ?? "").trimmingCharacters(in: .whitespaces)
-            return v.isEmpty ? fallback : v
+            return v.isEmpty ? fallback : Classifier.folderName(v)
         }
         categoryFolderName = name("categoryFolderName", OrganizerOptions.defaultCategoryFolderName)
         manufacturerFolderName = name("manufacturerFolderName", OrganizerOptions.defaultManufacturerFolderName)

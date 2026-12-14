@@ -255,6 +255,64 @@ test("picking plugins by name") {
     check(r.found.map(\.entry.name) == ["Pro-Q 4"] && r.unknown == ["Nope"], "\(r.found.map(\.entry.name)) \(r.unknown)")
 }
 
+/// A database whose plugins are only in their folders, with nothing loose, like a sorted-by-hand one.
+func filedOnlyDatabase() throws -> (db: URL, file: URL) {
+    let db = FileManager.default.temporaryDirectory.appendingPathComponent("filed-\(UUID().uuidString)/Plugin database")
+    let dir = db.appendingPathComponent("Effects/By Category/EQ")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("Pro-Q 4.fst")
+    try Data("FLhd original".utf8).write(to: file)
+    return (db, file)
+}
+
+test("replacing existing copies never loses the only copy") {
+    let (db, file) = try filedOnlyDatabase()
+    let options = OrganizerOptions(databaseURL: db, overwrite: true)
+    for _ in 1...2 { _ = try Organizer.apply(try Organizer.scan(options), options: options) }
+    check((try? Data(contentsOf: file)) == Data("FLhd original".utf8), "the original is still there")
+    let copy = db.appendingPathComponent("Effects/By Manufacturer/FabFilter/Pro-Q 4.fst")
+    check(FileManager.default.fileExists(atPath: copy.path), "and was copied")
+    // Replacing a different, older copy still works and leaves no temporary files.
+    let loose = db.appendingPathComponent("Effects/Pro-Q 4.fst")
+    try Data("FLhd newer".utf8).write(to: loose)
+    _ = try Organizer.apply(try Organizer.scan(options), options: options)
+    check((try? Data(contentsOf: copy)) == Data("FLhd newer".utf8), "a different copy is replaced")
+    check(!snapshot(db).keys.contains { $0.hasSuffix(".tmp") }, "no temporary files left")
+}
+
+test("moving a plugin's only copy to another category") {
+    let (db, file) = try filedOnlyDatabase()
+    let options = OrganizerOptions(databaseURL: db)
+    var p = try Organizer.scan(options)[0]
+    p.categories = ["Reverb"]
+    var removed: [URL] = []
+    let r = try Organizer.refile(p, stale: ["By Category/EQ"], options: options) { urls in
+        removed = urls
+        urls.forEach { try? FileManager.default.removeItem(at: $0) }
+        return []
+    }
+    let moved = db.appendingPathComponent("Effects/By Category/Reverb/Pro-Q 4.fst")
+    check((try? Data(contentsOf: moved)) == Data("FLhd original".utf8), "in the new category")
+    check(removed.map(\.lastPathComponent) == ["Pro-Q 4.fst"] && !FileManager.default.fileExists(atPath: file.path), "out of the old one")
+    check(r.notRemoved.isEmpty && !Organizer.canUndo(databaseURL: db), "a replacing edit isn't left half undoable")
+}
+
+test("names that can't be folder names") {
+    let (db, _) = try filedOnlyDatabase()
+    let options = OrganizerOptions(databaseURL: db)
+    var p = try Organizer.scan(options)[0]
+    p.categories = ["Mid/Side"]; p.manufacturer = "A:B"
+    _ = try Organizer.apply([p], options: options)
+    let targets = Organizer.targets(p, options: options)
+    check(targets == ["By Category/Mid-Side", "By Manufacturer/A-B"], "\(targets)")
+    check(targets.allSatisfy { FileManager.default.fileExists(atPath: options.effectsURL.appendingPathComponent($0).path) }, "match the folders made")
+}
+
+test("the first look can come before FL Studio's first scan") {
+    let options = OrganizerOptions(databaseURL: try makeDatabase())
+    check(NewPlugins.find(options, known: []) == NewPlugins.find(options, known: nil), "not everything is new")
+}
+
 test("custom folder names") {
     let db = try makeDatabase()
     let fm = FileManager.default

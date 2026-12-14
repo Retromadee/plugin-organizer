@@ -75,13 +75,14 @@ final class Updater: ObservableObject {
                 if userInitiated || !skipped {
                     available = Release(version: version, notes: await notes(), dmg: Self.dmgURL(tag: tag), page: final)
                 }
-                phase = .idle
+                if userInitiated { phase = .idle }
             } else {
                 available = nil
-                phase = userInitiated ? .upToDate : .idle
+                if userInitiated { phase = .upToDate }
             }
         } catch {
-            phase = userInitiated ? .failed("Couldn't reach GitHub. Check your internet connection and try again.") : .idle
+            // A quiet check never touches the phase: an install may have been started meanwhile.
+            if userInitiated { phase = .failed("Couldn't reach GitHub. Check your internet connection and try again.") }
         }
     }
 
@@ -161,11 +162,21 @@ final class Updater: ObservableObject {
         return staged
     }
 
+    /// Puts the app at $2 in the place of $1. The old one is only deleted once the new one is there.
+    nonisolated static let swapScript = """
+        rm -rf "$1.old"
+        if mv "$1" "$1.old"; then
+            if mv "$2" "$1"; then rm -rf "$1.old"; xattr -dr com.apple.quarantine "$1" 2>/dev/null
+            else rm -rf "$1"; mv "$1.old" "$1"; fi
+        fi
+        """
+
     /// Hands over to a small script that waits for this app to quit, swaps in the new one and opens it.
     private func relaunch(replacing old: URL, with new: URL) throws {
         let script = """
         while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
-        rm -rf "$1" && mv "$2" "$1" && xattr -dr com.apple.quarantine "$1" 2>/dev/null; open "$1"
+        \(Self.swapScript)
+        open "$1"
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -247,9 +258,9 @@ struct UpdateSheet: View {
             if let r = updater.available {
                 Text("Plugin Organizer \(r.version) is available").font(.title3.bold())
                 Text("You have version \(updater.currentVersion).").foregroundStyle(.secondary)
-                if !r.notes.isEmpty {
+                if !Self.readable(r.notes).characters.isEmpty {
                     ScrollView {
-                        Text(LocalizedStringKey(r.notes))
+                        Text(Self.readable(r.notes))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                     }
@@ -277,6 +288,24 @@ struct UpdateSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+    }
+
+    /// Release notes for this window: without the download instructions, and with headings and bullets shown as such.
+    static func readable(_ notes: String) -> AttributedString {
+        var lines: [String] = []
+        for line in notes.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+            if line.lowercased().hasPrefix("## install") { break }
+            if line.hasPrefix("#") {
+                lines.append("**" + line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) + "**")
+            } else if line.hasPrefix("- ") {
+                lines.append("• " + line.dropFirst(2))
+            } else {
+                lines.append(line)
+            }
+        }
+        let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
     }
 
     private var busy: Bool {

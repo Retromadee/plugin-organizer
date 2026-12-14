@@ -194,8 +194,7 @@ do {
     table("By Manufacturer", makers)
 
     let missing = placements.filter { p in
-        let targets = p.categories.map { "\(categoryFolder)/\($0)" } + ["\(manufacturerFolder)/\(p.manufacturer)"]
-        return !targets.allSatisfy(p.currentFolders.contains)
+        return !Organizer.targets(p, options: options).allSatisfy(p.currentFolders.contains)
     }
     print(missing.isEmpty ? "Everything is already in its folders.\n"
                           : "\(placements.count - missing.count) already in place, \(missing.count) to add.\n")

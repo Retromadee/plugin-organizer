@@ -75,7 +75,7 @@ public enum Classifier {
     }
 
     /// Makes a string safe to use as a folder name.
-    static func folderName(_ s: String) -> String {
+    public static func folderName(_ s: String) -> String {
         let cleaned = s.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty || cleaned.hasPrefix(".") ? "Unknown" : cleaned

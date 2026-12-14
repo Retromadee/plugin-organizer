@@ -18,7 +18,8 @@ public enum NewPlugins {
         let placed = presetNames(in: options.effectsURL)
         let flaggedByFL = presetNames(in: options.installedEffectsURL.appendingPathComponent("New"))
         // First look: everything already there is old news, except what FL Studio marks as new.
-        var seen = known ?? installed.subtracting(flaggedByFL)
+        // (An empty list means the last look was before FL Studio's first scan, so this is still the first look.)
+        var seen = (known?.isEmpty == false ? known : nil) ?? installed.subtracting(flaggedByFL)
         // Once it's in a folder it has been dealt with, even if it's taken out again later.
         seen.formUnion(installed.intersection(placed))
         return Result(new: installed.subtracting(seen), known: seen)

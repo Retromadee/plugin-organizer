@@ -167,7 +167,7 @@ The check only asks GitHub for the newest version number. Nothing about you or y
 - The app only **adds small shortcut files** (FL Studio presets) to your folders. It never changes the plugins themselves.
 - It doesn't overwrite your existing folders or move what you've already sorted.
 - Anything it removes goes to the Trash.
-- **Undo last run** takes back only the last organize or drag, after asking. Click it again to go back further. Everything filed before version 1.3 counts as one run.
+- **Undo last run** takes back only the last organize or drag, after asking. Click it again to go back further. An edit that moves a plugin out of a category isn't part of this: its old copy is in the Trash. Everything filed before version 1.3 counts as one run.
 
 ## 12. Questions
 
