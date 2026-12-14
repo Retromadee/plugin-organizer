@@ -201,14 +201,17 @@ To add a missing plugin, edit [`data/known-plugins.json`](../data/known-plugins.
 
 ### Command line
 
-Each release includes `fl-organize`:
+Each release includes `fl-organize`, in **Plugin-Organizer-CLI.zip**:
 
 ```sh
 fl-organize                         # preview
 fl-organize --apply                 # organize
 fl-organize --instruments --apply   # instruments instead of effects
 fl-organize --installed --apply     # every scanned plugin
-fl-organize --undo
+fl-organize --new                   # what you've just installed
+fl-organize --new --apply           # put the new ones in folders
+fl-organize --only "Pro-Q 4" --apply   # just this plugin
+fl-organize --undo                  # take back the last run (asks first)
 fl-organize --list
 fl-organize --usage --projects ~/Music/Projects
 fl-organize --sizes
@@ -216,7 +219,7 @@ fl-organize --category-folder "FX Types" --manufacturer-folder "Brands" --apply
 fl-organize --help
 ```
 
-It uses the edits you saved in the app. To pass your own corrections, use `--overrides corrections.json`:
+It uses the edits and folder names you saved in the app. Removing and uninstalling plugins is only in the app. To pass your own corrections, use `--overrides corrections.json`:
 
 ```json
 { "My Plugin": { "categories": ["EQ", "Dynamics"], "manufacturer": "Acme Audio" } }

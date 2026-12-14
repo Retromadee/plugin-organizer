@@ -242,7 +242,7 @@ final class ViewModel: ObservableObject {
     @Published var newNames: Set<String> = []
     /// Plugins on this Mac that FL Studio hasn't scanned yet.
     @Published var notScannedYet: [String] = []
-    private func knownKey(_ kind: PluginKind) -> String { "knownPlugins.\(kind.folderName)" }
+    private func knownKey(_ kind: PluginKind) -> String { AppSettings.knownKey(kind) }
 
     func isNew(_ p: Placement) -> Bool { newNames.contains(p.entry.name.lowercased()) }
 
@@ -566,15 +566,7 @@ final class ViewModel: ObservableObject {
     /// What Undo is about to take back, for the confirmation.
     var undoDescription: String {
         guard let db = databaseURL, let info = Organizer.undoInfo(databaseURL: db, kind: kind) else { return "" }
-        let copies = info.copies == 1 ? "1 copied file" : "\(info.copies) copied files"
-        var text: String
-        if let date = info.date {
-            text = "This removes the \(copies) added on \(date.formatted(date: .abbreviated, time: .shortened)). Earlier runs stay."
-        } else {
-            text = "This removes all \(copies) added before version 1.3, because older versions didn't record runs separately."
-        }
-        if info.moved > 0 { text += " Presets moved to “Default” go back to where they were." }
-        return text + " Your original presets and plugins aren't touched."
+        return info.explanation
     }
 
     func undo() {

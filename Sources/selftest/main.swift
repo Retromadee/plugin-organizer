@@ -241,6 +241,20 @@ test("runs from older versions stay when a newer run is undone") {
     check(!old.contains(where: exists) && !Organizer.canUndo(databaseURL: db), "then they can be undone")
 }
 
+test("the CLI follows the app's settings") {
+    let empty = AppSettings([:])
+    check(empty.categoryFolderName == "By Category" && empty.knownPlugins.isEmpty, "defaults without the app")
+    let s = AppSettings(["categoryFolderName": " FX ", "manufacturerFolderName": "  ", "knownPlugins.Effects": ["a"]])
+    check(s.categoryFolderName == "FX" && s.manufacturerFolderName == "By Manufacturer", "names set in the app")
+    check(s.knownPlugins == ["Effects": ["a"]], "plugins already seen")
+}
+
+test("picking plugins by name") {
+    let all = try Organizer.scan(OrganizerOptions(databaseURL: try makeDatabase()))
+    let r = Organizer.select(["pro-q 4", "Nope"], from: all)
+    check(r.found.map(\.entry.name) == ["Pro-Q 4"] && r.unknown == ["Nope"], "\(r.found.map(\.entry.name)) \(r.unknown)")
+}
+
 test("custom folder names") {
     let db = try makeDatabase()
     let fm = FileManager.default

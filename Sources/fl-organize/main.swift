@@ -12,25 +12,32 @@ USAGE
 
 OPTIONS
   --apply             Create the folders (default: preview only)
+  --new               Only plugins installed since you last looked in the app.
+                      Also names plugins FL Studio hasn't scanned yet
+  --only NAME         Only this plugin (repeatable), e.g. --only "Pro-Q 4"
   --instruments       Organize instruments (FL Studio's Generators) instead of effects
   --installed         Use every effect FL Studio has scanned, not just the
                       presets in your Effects folder
   --move-to-default   After copying, move the loose presets in Effects into
                       Effects/Default so the top level stays clean
   --overwrite         Replace copies that already exist
-  --undo              Remove what the last run created and put moved files back
-  --category-folder NAME      Name of the categories folder (default "By Category")
-  --manufacturer-folder NAME  Name of the manufacturers folder (default "By Manufacturer")
+  --undo              Remove what the last run created and put moved files back.
+                      Asks first; add --yes to skip the question
+  --category-folder NAME      Name of the categories folder
+  --manufacturer-folder NAME  Name of the manufacturers folder
+                      (default: the names set in the app, or "By Category" and
+                      "By Manufacturer")
   --db PATH           Plugin database folder (default: auto-detected)
   --overrides FILE    JSON of corrections, e.g.
                       {"My Plugin": {"categories": ["EQ"], "manufacturer": "Acme"}}
                       (default: the app's overrides, if any)
   --list              Print every plugin with its folders
   --usage             Count how many songs use each plugin (FL Studio, Pro Tools,
-                      Logic and Ableton projects)
-  --sizes             List plugins by disk space (all formats, AAX included)
-                      (reads ~/Documents/Image-Line/FL Studio/Projects, or --projects)
+                      Logic and Ableton projects). Reads FL Studio's own
+                      Projects folder, or the ones given with --projects
   --projects PATH     A projects folder to read for --usage (repeatable)
+  --sizes             List plugins by disk space (all formats, AAX included)
+  --version           Show the version
   -h, --help          Show this help
 """
 
@@ -51,7 +58,16 @@ func fail(_ message: String) -> Never {
 }
 
 if flag("-h") || flag("--help") { print(usage); exit(0) }
+if flag("--version") {
+    // The build script puts the version inside the program.
+    print("fl-organize \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "(development build)")")
+    exit(0)
+}
 let apply = flag("--apply")
+let onlyNew = flag("--new")
+let yes = flag("--yes")
+var only: [String] = []
+while let name = value("--only") { only.append(name) }
 let installed = flag("--installed")
 let kind: PluginKind = flag("--instruments") ? .instruments : .effects
 let moveToDefault = flag("--move-to-default")
@@ -64,8 +80,9 @@ var projectFolders: [URL] = []
 while let p = value("--projects") { projectFolders.append(URL(fileURLWithPath: (p as NSString).expandingTildeInPath)) }
 let dbPath = value("--db")
 let overridesPath = value("--overrides")
-let categoryFolder = value("--category-folder") ?? OrganizerOptions.defaultCategoryFolderName
-let manufacturerFolder = value("--manufacturer-folder") ?? OrganizerOptions.defaultManufacturerFolderName
+let settings = AppSettings.load()
+let categoryFolder = value("--category-folder") ?? settings.categoryFolderName
+let manufacturerFolder = value("--manufacturer-folder") ?? settings.manufacturerFolderName
 if !args.isEmpty { fail("unknown option \(args[0]). See --help.") }
 
 guard let db = dbPath.map({ URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }) ?? Organizer.defaultDatabaseURL() else {
@@ -74,6 +91,16 @@ guard let db = dbPath.map({ URL(fileURLWithPath: ($0 as NSString).expandingTilde
 
 do {
     if undo {
+        guard let info = Organizer.undoInfo(databaseURL: db, kind: kind) else { throw OrganizerError.nothingToUndo }
+        if !yes {
+            guard isatty(STDIN_FILENO) == 1 else { fail("--undo asks first. Add --yes to run it from a script.") }
+            print("\(info.explanation)\nUndo? [y/N] ", terminator: "")
+            fflush(stdout)
+            guard ["y", "yes"].contains((readLine() ?? "").trimmingCharacters(in: .whitespaces).lowercased()) else {
+                print("Nothing changed.")
+                exit(0)
+            }
+        }
         let report = try Organizer.undo(databaseURL: db, kind: kind)
         print("Undone: \(report.summary)")
         exit(0)
@@ -86,12 +113,33 @@ do {
                                    overrides: overrides, categoryFolderName: categoryFolder,
                                    manufacturerFolderName: manufacturerFolder)
     options.kind = kind
-    let placements = try Organizer.scan(options)
+    // New plugins are listed even though they aren't in your folders yet, as in the app.
+    let found = NewPlugins.find(options, known: settings.knownPlugins[kind.folderName])
+    options.newNames = found.new
 
     print("Plugin database: \(db.path)")
+    if onlyNew {
+        let waiting = NewPlugins.notScannedYet(databaseURL: db)
+        if !waiting.isEmpty {
+            print("Installed, but FL Studio hasn't scanned yet: \(waiting.joined(separator: ", "))")
+            print("In FL Studio, open Options > Manage plugins and click Find installed plugins, then run this again.")
+        }
+        if found.new.isEmpty { print("No new plugins."); exit(0) }
+    }
+
+    var placements = try Organizer.scan(options)
+    if onlyNew { placements = placements.filter { found.new.contains($0.entry.name.lowercased()) } }
+    if !only.isEmpty {
+        let picked = Organizer.select(only, from: placements)
+        if !picked.unknown.isEmpty {
+            fail("no plugin called \(picked.unknown.joined(separator: ", ")). See the names with --list"
+                + (installed || onlyNew ? "." : ", or add --installed to look in everything FL Studio has scanned."))
+        }
+        placements = picked.found
+    }
     print("Presets: \(placements.count)\n")
 
-    if list {
+    if list || onlyNew || !only.isEmpty {
         for p in placements {
             print("\(p.entry.name)\t\(p.categories.joined(separator: ", "))\t\(p.manufacturer)\t(\(p.categoryBasis.title))")
         }

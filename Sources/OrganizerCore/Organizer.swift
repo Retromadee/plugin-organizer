@@ -247,6 +247,19 @@ public enum Organizer {
         public let moved: Int
         /// nil for runs made before version 1.3, which can only be undone all together.
         public let date: Date?
+
+        /// Plain words for the confirmation in the app and the CLI.
+        public var explanation: String {
+            let files = copies == 1 ? "1 copied file" : "\(copies) copied files"
+            var text: String
+            if let date {
+                text = "This removes the \(files) added on \(date.formatted(date: .abbreviated, time: .shortened)). Earlier runs stay."
+            } else {
+                text = "This removes all \(files) added before version 1.3, because older versions didn't record runs separately."
+            }
+            if moved > 0 { text += " Presets moved to “Default” go back to where they were." }
+            return text + " Your original presets and plugins aren't touched."
+        }
     }
 
     /// Copies each preset into `By Category/<category>` and `By Manufacturer/<maker>`.

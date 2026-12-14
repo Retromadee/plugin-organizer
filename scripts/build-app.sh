@@ -10,7 +10,25 @@ APP="$DIST/$APP_NAME.app"
 
 # Universal (Apple silicon + Intel) needs Xcode; fall back to this Mac's architecture.
 # Only the app and the CLI: the selftest target needs a debug (testable) build.
-build() { swift build -c release --product FLPluginOrganizer "$@" && swift build -c release --product fl-organize "$@"; }
+# The CLI has no Info.plist next to it, so its version is linked in (the file name has the version, to force a relink).
+mkdir -p .build
+CLI_PLIST="$PWD/.build/cli-info-$VERSION.plist"
+cat > "$CLI_PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>io.github.retromadee.fl-organize</string>
+    <key>CFBundleName</key><string>fl-organize</string>
+    <key>CFBundleShortVersionString</key><string>$VERSION</string>
+</dict>
+</plist>
+PLIST
+build() {
+    swift build -c release --product FLPluginOrganizer "$@" \
+        && swift build -c release --product fl-organize "$@" \
+            -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$CLI_PLIST"
+}
 if build --arch arm64 --arch x86_64 >/dev/null 2>&1; then
     BIN=".build/apple/Products/Release"
 else
