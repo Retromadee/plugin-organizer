@@ -158,7 +158,7 @@ If a name in the settings doesn't match any folder you have, an orange bar appea
 
 ## 10. Updates
 
-The app checks for a new version once a day. When there is one, an **Update to …** button appears in the top bar, next to the search field. Click it, then **Install and Relaunch**: the app downloads the new version, replaces itself and reopens. To check yourself, choose **Plugin Organizer → Check for Updates…**.
+The app checks for a new version each time you open it, and every few hours while it stays open. When there is one, an **Update to …** button appears in the top bar, next to the search field. Click it, then **Install and Relaunch**: the app downloads the new version, replaces itself and reopens. To check yourself, choose **Plugin Organizer → Check for Updates…**.
 
 The check only asks GitHub for the newest version number. Nothing about you or your plugins is sent.
 

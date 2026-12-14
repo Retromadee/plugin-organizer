@@ -33,17 +33,30 @@ final class Updater: ObservableObject {
     static let latestAPI = URL(string: "https://api.github.com/repos/Retromadee/plugin-organizer/releases/latest")!
     static func dmgURL(tag: String) -> URL { URL(string: repo + "/releases/download/\(tag)/Plugin-Organizer.dmg")! }
 
-    private let lastCheckKey = "lastUpdateCheck"
     private let skippedKey = "skippedUpdateVersion"
 
     var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
     }
 
-    /// Once a day at most, quietly. A version you chose to skip isn't offered again.
+    /// Quietly, each time the app opens and every four hours while it stays open. An update found earlier isn't
+    /// remembered after quitting, so every launch has to look. A version you chose to skip isn't offered again.
     func checkInBackground() {
-        let last = UserDefaults.standard.double(forKey: lastCheckKey)
-        guard Date().timeIntervalSince1970 - last > 24 * 3600 else { return }
+        guard timer == nil else { return }
+        quietCheck()
+        timer = Timer.scheduledTimer(withTimeInterval: 4 * 3600, repeats: true) { _ in
+            Task { @MainActor in Updater.shared.quietCheck() }
+        }
+    }
+    private var timer: Timer?
+
+    private func quietCheck() {
+        // Not while the update window is open or an update is being installed.
+        guard !showSheet else { return }
+        switch phase {
+        case .checking, .downloading, .installing: return
+        case .idle, .upToDate, .failed: break
+        }
         Task { await check(userInitiated: false) }
     }
 
@@ -57,7 +70,6 @@ final class Updater: ObservableObject {
             guard (response as? HTTPURLResponse)?.statusCode == 200, let final = response.url,
                   let tag = Self.tag(fromReleasePage: final) else { throw URLError(.badServerResponse) }
             let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
             if Self.isNewer(version, than: currentVersion) {
                 let skipped = UserDefaults.standard.string(forKey: skippedKey) == version
                 if userInitiated || !skipped {
