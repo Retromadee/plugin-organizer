@@ -450,5 +450,50 @@ test("Size matching") {
     check(Remover.wavesBundle(for: "Unrelated Stereo", in: w) == nil, "no Waves bundle for unknown names")
 }
 
+test("newly installed plugins") {
+    let db = try makeDatabase()
+    let fm = FileManager.default
+    var options = OrganizerOptions(databaseURL: db)
+    let vst3 = options.installedEffectsURL.appendingPathComponent("VST3")
+    func install(_ name: String, in dir: URL) throws {
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("FLhd".utf8).write(to: dir.appendingPathComponent("\(name).fst"))
+    }
+    try install("Old Unused", in: vst3)
+    let first = NewPlugins.find(options, known: nil)
+    check(first.new.isEmpty, "nothing is new on the first look")
+    try install("RF Strip", in: vst3)
+    let second = NewPlugins.find(options, known: first.known)
+    check(second.new == ["rf strip"], "only the plugin installed since is new, got \(second.new)")
+    check(NewPlugins.find(options, known: second.known).new == ["rf strip"], "still new until it's dealt with")
+
+    let before = try Organizer.scan(options).map(\.entry.name)
+    check(!before.contains("RF Strip"), "not listed without newNames")
+    options.newNames = second.new
+    let after = try Organizer.scan(options)
+    check(after.count == before.count + 1, "only the new plugin is added")
+    let p = after.first { $0.entry.name == "RF Strip" }!
+    check(p.currentFolders.isEmpty, "in no folder yet")
+    _ = try Organizer.apply([p], options: options)
+    let third = NewPlugins.find(options, known: second.known)
+    check(third.new.isEmpty && third.known.contains("rf strip"), "no longer new once in a folder")
+
+    try install("Flagged", in: options.installedEffectsURL.appendingPathComponent("New"))
+    check(NewPlugins.find(options, known: nil).new == ["flagged"], "FL Studio's New folder counts on the first look")
+
+    let bundles = fm.temporaryDirectory.appendingPathComponent("bundles-\(UUID().uuidString)")
+    let urls = ["Fresh.vst3", "Mystery Verb.vst3", "notes.txt"].map { bundles.appendingPathComponent($0) }
+    for u in urls { try fm.createDirectory(at: u, withIntermediateDirectories: true) }
+    func scanned(_ date: Date) throws {
+        for d in try fm.contentsOfDirectory(at: options.installedEffectsURL, includingPropertiesForKeys: nil) {
+            try fm.setAttributes([.modificationDate: date], ofItemAtPath: d.path)
+        }
+    }
+    try scanned(Date(timeIntervalSinceNow: -3600))
+    check(NewPlugins.notScannedYet(databaseURL: db, bundles: urls) == ["Fresh"], "unknown plugin added after the last scan")
+    try scanned(Date(timeIntervalSinceNow: 3600))
+    check(NewPlugins.notScannedYet(databaseURL: db, bundles: urls).isEmpty, "nothing pending after a scan")
+}
+
 print("\n\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

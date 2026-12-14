@@ -118,6 +118,8 @@ public struct OrganizerOptions: Sendable {
     /// Effects or instruments (FL Studio's "Generators").
     public var kind: PluginKind = .effects
     public var source: SourceMode
+    /// Lowercased names of newly installed plugins to list alongside the ones in your folders.
+    public var newNames: Set<String> = []
     public var moveOriginalsToDefault: Bool
     public var overwrite: Bool
     public var overrides: [String: Override]

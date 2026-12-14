@@ -18,7 +18,7 @@ let dateFormat: DateFormatter = {
 
 /// What the sidebar has selected.
 enum Scope: Hashable {
-    case all, mostUsed, rarelyUsed, neverUsed, needsCheck, largest
+    case all, newlyInstalled, mostUsed, rarelyUsed, neverUsed, needsCheck, largest
     case folder(String)
     case format(PluginFormat)
     case daw(DAW)
@@ -31,6 +31,7 @@ enum Scope: Hashable {
         case .rarelyUsed: return "Rarely used"
         case .neverUsed: return "Not in any project"
         case .needsCheck: return "Needs a check"
+        case .newlyInstalled: return "New"
         case .largest: return "Largest plugins"
         case .folder(let path): return (path as NSString).lastPathComponent
         case .format(let f): return f == .builtIn ? "Built into FL Studio" : "\(f.rawValue) plugins"
@@ -87,6 +88,7 @@ struct ContentView: View {
         case .rarelyUsed: return (1...2).contains(p.projectCount ?? -1)
         case .neverUsed: return p.projectCount == 0
         case .needsCheck: return model.needsCheck(p)
+        case .newlyInstalled: return model.isNew(p)
         case .largest: return (p.size ?? 0) >= largeSize
         case .folder(let path): return p.currentFolders.contains { $0 == path || $0.hasPrefix(path + "/") }
         case .format(let f): return p.formats.contains(f)
@@ -165,6 +167,9 @@ struct ContentView: View {
             model.scan()
             updater.checkInBackground()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .rescanPlugins)) { _ in
+            if !model.busy { model.rescan() }
+        }
         .sheet(isPresented: $updater.showSheet) { UpdateSheet(updater: updater) }
         .onChange(of: model.kind) { _ in
             scope = .all
@@ -216,6 +221,21 @@ struct ContentView: View {
         .background(Color.orange.opacity(0.1))
     }
 
+    /// Plugins installed since FL Studio's last scan: only FL Studio can add them to its list.
+    private var notScannedNotice: some View {
+        let names = model.notScannedYet
+        let shown = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
+        return HStack(spacing: 10) {
+            Image(systemName: "sparkles").foregroundStyle(Theme.accent)
+            Text("\(shown): installed, but FL Studio hasn't scanned \(names.count == 1 ? "it" : "them") yet. In FL Studio, open Options → Manage plugins and click Find installed plugins, then click Rescan here.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                .help(names.joined(separator: ", "))
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Theme.accent.opacity(0.08))
+    }
+
     private var panel: some View {
         VStack(spacing: 0) {
             topBar
@@ -223,6 +243,7 @@ struct ContentView: View {
             titleRow
             Divider().overlay(Theme.hairline)
             if !model.missingFolderNames.isEmpty { folderNameWarning }
+            if !model.notScannedYet.isEmpty { notScannedNotice }
             ScrollViewReader { proxy in
             ScrollView {
                 // The column header stays pinned at the top while the list scrolls.
@@ -323,6 +344,19 @@ struct ContentView: View {
                 .help("A new version of Plugin Organizer is available")
                 .transition(.scale.combined(with: .opacity))
             }
+            Button { model.rescan() } label: {
+                HStack(spacing: 6) {
+                    if model.busy { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.clockwise") }
+                    Text("Rescan")
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 11).frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.chip))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.busy)
+            .help("Look for newly installed plugins (⌘R)")
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
                 TextField("Search plugins", text: $search).textFieldStyle(.plain)
@@ -466,7 +500,7 @@ struct ContentView: View {
         let list = rows
         if list.isEmpty { emptyState.padding(.vertical, 40) }
         ForEach(Array(list.enumerated()), id: \.element.id) { index, p in
-            PluginRow(placement: p, wide: wide, status: model.status(p), inCategory: model.categoryFolders(p), missingFolders: model.targets(p).filter { !p.currentFolders.contains($0) },
+            PluginRow(placement: p, wide: wide, isNew: model.isNew(p), status: model.status(p), inCategory: model.categoryFolders(p), missingFolders: model.targets(p).filter { !p.currentFolders.contains($0) },
                       selected: selection.contains(p.id),
                       toggle: { toggle(p.id) }, click: { click(p.id, in: list) },
                       open: { model.editing = p }, showSongs: { songsFor = p })
@@ -505,7 +539,7 @@ struct ContentView: View {
         if list.isEmpty { emptyState.padding(.vertical, 40) }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 14)], spacing: 14) {
             ForEach(Array(list.enumerated()), id: \.element.id) { index, p in
-                PluginCard(placement: p, status: model.status(p), inCategory: model.categoryFolders(p), missingFolders: model.targets(p).filter { !p.currentFolders.contains($0) },
+                PluginCard(placement: p, isNew: model.isNew(p), status: model.status(p), inCategory: model.categoryFolders(p), missingFolders: model.targets(p).filter { !p.currentFolders.contains($0) },
                            selected: selection.contains(p.id),
                            toggle: { toggle(p.id) }, click: { click(p.id, in: list) },
                            open: { model.editing = p }, showSongs: { songsFor = p })
@@ -547,6 +581,9 @@ struct ContentView: View {
         if ids.count == 1, let p = model.placements.first(where: { $0.id == id }) {
             Button("Edit…") { model.editing = p }
             Button("Show Songs Using It…") { songsFor = p }.disabled((p.projectCount ?? 0) == 0)
+        }
+        if model.placements.contains(where: { ids.contains($0.id) && model.isNew($0) }) {
+            Button("Dismiss from New") { model.dismissNew(ids); selection.removeAll() }
         }
         Divider()
         Button("Remove from FL Studio's lists…") { model.planRemoval(ids, mode: .presets) }
@@ -790,6 +827,10 @@ struct Sidebar: View {
         switch part {
         case .library:
             row("All plugins", "square.grid.2x2", .all)
+            if count(.newlyInstalled) > 0 || scope == .newlyInstalled {
+                row("New", "sparkles", .newlyInstalled)
+                    .help("Newly installed plugins. Drag them onto a category to put them in your folders")
+            }
             if count(.needsCheck) > 0 {
                 row("Needs a check", "exclamationmark.circle", .needsCheck)
                     .help("Plugins with no category yet, or that the app wasn't sure about. Drag them onto a category, or right-click and choose Edit…")
@@ -1215,9 +1256,20 @@ struct SizeText: View {
     }
 }
 
+/// Marks a newly installed plugin.
+struct NewTag: View {
+    var body: some View {
+        Text("New").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Capsule().fill(Theme.accent.opacity(0.12)))
+            .fixedSize()
+    }
+}
+
 struct PluginRow: View {
     let placement: Placement
     let wide: Bool
+    let isNew: Bool
     let status: ViewModel.FolderStatus
     let inCategory: [String]
     let missingFolders: [String]
@@ -1234,7 +1286,10 @@ struct PluginRow: View {
     var body: some View {
         HStack(spacing: 12) {
             CheckBox(state: selected ? .on : .off, action: toggle)
-            Text(placement.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+            HStack(spacing: 7) {
+                Text(placement.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                if isNew { NewTag() }
+            }
                 .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
                 .help(placement.name)
             HStack(spacing: 8) {
@@ -1273,6 +1328,7 @@ struct PluginRow: View {
 
 struct PluginCard: View {
     let placement: Placement
+    let isNew: Bool
     let status: ViewModel.FolderStatus
     let inCategory: [String]
     let missingFolders: [String]
@@ -1291,7 +1347,10 @@ struct PluginCard: View {
                 CheckBox(state: selected ? .on : .off, action: toggle)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(placement.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                HStack(spacing: 7) {
+                    Text(placement.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    if isNew { NewTag() }
+                }
                 Text(placement.manufacturer).font(.system(size: 12.5)).foregroundStyle(Theme.muted).lineLimit(1)
             }
             Text(placement.categoryText).font(.system(size: 12)).lineLimit(1)

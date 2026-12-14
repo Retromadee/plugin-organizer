@@ -18,8 +18,16 @@ struct FLPluginOrganizerApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { Task { await Updater.shared.check(userInitiated: true) } }
             }
+            CommandGroup(replacing: .newItem) {
+                Button("Rescan Plugins") { NotificationCenter.default.post(name: .rescanPlugins, object: nil) }
+                    .keyboardShortcut("r")
+            }
         }
     }
+}
+
+extension Notification.Name {
+    static let rescanPlugins = Notification.Name("rescanPlugins")
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -171,11 +179,11 @@ final class ViewModel: ObservableObject {
         var changed: [Placement] = []
         for id in ids {
             guard let i = placements.firstIndex(where: { $0.id == id }),
-                  !placements[i].categories.contains(category) else { continue }
-            var cats = placements[i].categories
-            // A plugin that only had the catch-all category moves out of it.
+                  !categoryFolders(placements[i]).contains(category) else { continue }
+            // A plugin in no category folder only has a suggestion, so your choice replaces it.
+            var cats = inCategory(placements[i]) ? placements[i].categories : []
             if placements[i].categoryBasis == .fallback { cats.removeAll() }
-            cats.append(category)
+            if !cats.contains(category) { cats.append(category) }
             placements[i].categories = cats
             placements[i].categoryBasis = .override
             overrides[placements[i].entry.name] = Override(categories: cats, manufacturer: placements[i].manufacturer)
@@ -228,14 +236,50 @@ final class ViewModel: ObservableObject {
         }
     }
 
+    /// Newly installed plugins (lowercased names), listed even though they aren't in your folders yet.
+    @Published var newNames: Set<String> = []
+    /// Plugins on this Mac that FL Studio hasn't scanned yet.
+    @Published var notScannedYet: [String] = []
+    private func knownKey(_ kind: PluginKind) -> String { "knownPlugins.\(kind.folderName)" }
+
+    func isNew(_ p: Placement) -> Bool { newNames.contains(p.entry.name.lowercased()) }
+
+    /// Takes plugins off the New list without putting them in a folder.
+    func dismissNew(_ ids: Set<Placement.ID>) {
+        let names = placements.filter { ids.contains($0.id) }.map { $0.entry.name.lowercased() }
+        let known = Set(UserDefaults.standard.stringArray(forKey: knownKey(kind)) ?? []).union(names)
+        UserDefaults.standard.set(known.sorted(), forKey: knownKey(kind))
+        scan()
+    }
+
+    /// Looks for newly installed plugins and says what it found.
+    func rescan() {
+        announceNew = true
+        scan()
+    }
+    private var announceNew = false
+
     func scan() {
         guard let options else { errorMessage = "Choose FL Studio's Plugin database folder first."; return }
         loadCustomCategories()
         busy = true
         status = "Scanning…"
-        Task.detached {
-            let result = Result { try Organizer.scan(options) }
-            await MainActor.run {
+        let knownKey = knownKey(options.kind)
+        let known = UserDefaults.standard.stringArray(forKey: knownKey).map(Set.init)
+        Task.detached { [options] in
+            var options = options
+            let found = NewPlugins.find(options, known: known)
+            options.newNames = found.new
+            let notScanned = NewPlugins.notScannedYet(databaseURL: options.databaseURL)
+            let result = Result { [options] in try Organizer.scan(options) }
+            await MainActor.run { [options] in
+                // Switched between effects and instruments meanwhile: that scan will report instead.
+                guard options.kind == self.kind else { return }
+                if FileManager.default.fileExists(atPath: options.installedEffectsURL.path) {
+                    UserDefaults.standard.set(found.known.sorted(), forKey: knownKey)
+                }
+                self.newNames = found.new
+                self.notScannedYet = notScanned
                 self.busy = false
                 self.canUndo = Organizer.canUndo(databaseURL: options.databaseURL, kind: options.kind)
                 self.tree = Organizer.folderTree(effects: options.effectsURL)
@@ -249,6 +293,11 @@ final class ViewModel: ObservableObject {
                     self.status = todo == 0
                         ? "\(p.count) \(options.kind.title.lowercased()), all in a category"
                         : "\(p.count) \(options.kind.title.lowercased()), \(todo) with no category yet"
+                    if self.announceNew {
+                        let n = found.new.count
+                        self.status = (n == 0 ? "No new plugins. " : "\(n) new plugin\(n == 1 ? "" : "s"). ") + self.status
+                    }
+                    self.announceNew = false
                 case .failure(OrganizerError.noPresets) where options.source == .favorites && !self.didFallBack:
                     // Nothing loose in Effects yet: show everything FL Studio has scanned instead.
                     self.didFallBack = true

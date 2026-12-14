@@ -120,6 +120,9 @@ public enum Organizer {
 
     static func findEntries(_ options: OrganizerOptions, index: ScanIndex) -> [PluginEntry] {
         var dirs: [URL]
+        // First format wins when a plugin exists in several.
+        let installedDirs = ["VST3", "CLAP", "VST", "AudioUnit", "Fruity", "New"]
+            .map { options.installedEffectsURL.appendingPathComponent($0) }
         switch options.source {
         case .favorites:
             // Loose presets first, then Default, then everything already sorted into folders.
@@ -133,17 +136,19 @@ public enum Organizer {
                 dirs += nested.sorted { $0.path < $1.path }
             }
         case .installed:
-            // First format wins when a plugin exists in several.
-            dirs = ["VST3", "CLAP", "VST", "AudioUnit", "Fruity", "New"]
-                .map { options.installedEffectsURL.appendingPathComponent($0) }
+            dirs = installedDirs
         }
+        let ownDirs = dirs.count
+        if options.source == .favorites && !options.newNames.isEmpty { dirs += installedDirs }
         var seen = Set<String>()
         var out: [PluginEntry] = []
         let fm = FileManager.default
-        for dir in dirs {
+        for (n, dir) in dirs.enumerated() {
             guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { continue }
             for fst in files.sorted(by: { $0.path < $1.path }) where fst.pathExtension.lowercased() == "fst" {
                 let stem = fst.deletingPathExtension().lastPathComponent
+                // Past your own folders, only the newly installed plugins are wanted.
+                guard n < ownDirs || options.newNames.contains(stem.lowercased()) else { continue }
                 guard seen.insert(stem.lowercased()).inserted else { continue }
                 let companions = ["nfo", "png"]
                     .map { dir.appendingPathComponent(stem).appendingPathExtension($0) }

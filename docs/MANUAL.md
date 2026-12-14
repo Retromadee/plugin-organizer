@@ -55,13 +55,21 @@ Each has its own folders in FL Studio.
 
 **Needs a check** in the sidebar lists every plugin that still needs you: ones with no category yet (red), and ones the app wasn't sure about. Drag them onto a category, your own or a built-in one, and they leave the list.
 
+### New plugins
+
+Installed a new plugin? Open FL Studio so it can scan it, then click **Rescan** at the top of the app (or press ⌘R).
+
+- New plugins appear under **New** in the sidebar, with a **New** tag. Drag them onto a category to put them in your folders.
+- If FL Studio hasn't scanned a plugin yet, a blue bar tells you. In FL Studio, open **Options → Manage plugins**, click **Find installed plugins**, then click **Rescan** here.
+- Don't want a plugin in your folders? Right-click it and choose **Dismiss from New**.
+
 ## 4. Categories
 
 A plugin can be in more than one category. A channel strip, for example, can be in both **Dynamics** and **EQ**.
 
 **Change a plugin's categories:** right-click it and choose **Edit…**. Tick the categories you want and click **Save**. The plugin moves into those folders straight away. The manufacturer comes from the plugin itself, so you can only fill it in when the app couldn't find it.
 
-**Drag plugins onto a category:** drag one plugin, or a selection of several, onto a category in the sidebar. You can drop them on the **Categories** section or on a category folder under **By Category**. They're added to that category and copied into its folder. They keep their other categories.
+**Drag plugins onto a category:** drag one plugin, or a selection of several, onto a category in the sidebar. You can drop them on the **Categories** section or on a category folder under **By Category**. They're added to that category and copied into its folder. Plugins already in a category keep it. For a plugin with no category yet, the one you drop it on replaces the app's suggestion.
 
 **Make your own category:** under **Categories** in the sidebar, click **New Category**, type a name and press Return. Then drag plugins onto it. To remove a category of your own, right-click it while it's still empty and choose **Remove Category**.
 
